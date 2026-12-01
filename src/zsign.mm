@@ -863,6 +863,7 @@ int checkCert(
 																NSURLResponse * _Nullable response,
 																NSError * _Nullable error) {
 		if (error) {
+			OCSP_CERTID_free(cert_id);
 			completionHandler(2, nil, error.localizedDescription);
 			return;
 		}
@@ -870,10 +871,16 @@ int checkCert(
 		NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
 		if (httpResponse.statusCode == 200 && data) {
 			// You can save `data` or parse the response
-			const void *respBytes = [data bytes];
-			OCSP_RESPONSE *resp;
-			d2i_OCSP_RESPONSE(&resp, (const unsigned char**)&respBytes, data.length);
-			OCSP_BASICRESP *basic = OCSP_response_get1_basic(resp);
+			// d2i reuses a non-NULL *out, so the response must start as NULL.
+			const unsigned char *respBytes = (const unsigned char *)[data bytes];
+			OCSP_RESPONSE *resp = d2i_OCSP_RESPONSE(NULL, &respBytes, (long)data.length);
+			OCSP_BASICRESP *basic = resp ? OCSP_response_get1_basic(resp) : NULL;
+			if (!basic) {
+				OCSP_RESPONSE_free(resp);
+				OCSP_CERTID_free(cert_id);
+				completionHandler(2, nil, @"Invalid OCSP response");
+				return;
+			}
 			ASN1_TIME *expirationDateAsn1 = X509_get_notAfter(cert);
 			NSString *fullDateString = [NSString stringWithFormat:@"20%s", expirationDateAsn1->data];
 			
@@ -896,6 +903,7 @@ int checkCert(
 			
 			
 		} else {
+			OCSP_CERTID_free(cert_id);
 			completionHandler(2, nil, @"Invalid response or no data");
 			return;
 		}
