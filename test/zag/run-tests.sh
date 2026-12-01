@@ -20,7 +20,7 @@ trap 'rm -rf "$WORK"' EXIT
 TARGET="$(uname -m)-apple-macos$(sw_vers -productVersion | cut -d. -f1)"
 FLAGS=(-target "$TARGET" -std=c++17 -w -O1 -I"$SRC" -I"$SRC/common" -I"$SSL/include")
 mkdir -p "$WORK/obj" "$WORK/include"
-for f in archo.cpp bundle.cpp macho.cpp openssl.cpp signing.cpp zag_components.cpp \
+for f in archo.cpp bundle.cpp macho.cpp openssl.cpp signing.cpp zag_components.cpp zag_ocsp.cpp \
 	common/base64.cpp common/fs.cpp common/json.cpp common/log.cpp common/sha.cpp common/timer.cpp common/util.cpp; do
 	clang++ "${FLAGS[@]}" -c "$SRC/$f" -o "$WORK/obj/${f//\//_}.o" &
 done

@@ -44,6 +44,7 @@ let package = Package(
 				"openssl_tools.mm",
 				"signing.cpp",
 				"zag_components.cpp",
+				"zag_ocsp.cpp",
 				"zsign.mm",
 				"common/base64.cpp",
 				"common/fs.cpp",

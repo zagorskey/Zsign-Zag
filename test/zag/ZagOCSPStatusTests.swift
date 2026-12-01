@@ -1,9 +1,12 @@
 import Foundation
+import ZagOCSPTesting
 
 // Certificate status (checkCert) tests, run by ocsp-status-tests.sh. The
-// identities carry Apple WWDR G3's issuer name, so checkCert accepts them,
-// and an OCSP URL on ocsp.zag.test, which MockOCSP answers in-process with
-// responses made by openssl ocsp. Nothing leaves this process.
+// identities are issued by a test intermediate with Apple WWDR G3's name
+// under a test anchor, which this test build trusts in place of Apple's
+// (ZagOCSPTestUsePEM), and carry an OCSP URL on ocsp.zag.test, which
+// MockOCSP answers in-process with responses made by openssl ocsp. Nothing
+// leaves this process.
 
 let pki = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ZAG_PKI"]!)
 func data(_ name: String) -> Data { try! Data(contentsOf: pki.appendingPathComponent(name)) }
@@ -23,9 +26,11 @@ final class MockOCSP: URLProtocol {
 	private static let lock = NSLock()
 	nonisolated(unsafe) private static var replies: [String: Reply] = [:]
 	nonisolated(unsafe) private static var badRequests = 0
+	nonisolated(unsafe) private static var counts: [String: Int] = [:]
 
 	static func set(_ path: String, _ reply: Reply) { lock.withLock { replies[path] = reply } }
 	static var unexpectedRequests: Int { lock.withLock { badRequests } }
+	static func requests(_ path: String) -> Int { lock.withLock { counts[path, default: 0] } }
 
 	override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "ocsp.zag.test" }
 	override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -37,6 +42,7 @@ final class MockOCSP: URLProtocol {
 			if request.httpMethod != "POST" || request.value(forHTTPHeaderField: "Content-Type") != "application/ocsp-request" {
 				Self.badRequests += 1
 			}
+			Self.counts[url.path, default: 0] += 1
 			return Self.replies[url.path]
 		}
 		guard let reply else { client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return }
@@ -89,6 +95,16 @@ func unknown(_ label: String, _ reply: Reply) {
 	static func main() {
 		setvbuf(stdout, nil, _IOLBF, 0)  // results survive a crash
 		URLProtocol.registerClass(MockOCSP.self)
+
+		// Under Apple's own anchors nothing synthetic is trusted: the
+		// certificate is refused before any request is sent.
+		MockOCSP.set("/valid", .body(200, data("resp-valid.der")))
+		let untrusted = status("valid")
+		check(untrusted?.status == 2 && untrusted?.error != nil && MockOCSP.requests("/valid") == 0,
+			  "a certificate not issued by Apple's intermediate: status unknown, with no request sent")
+		guard ZagOCSPTestUsePEM(pki.appendingPathComponent("issuer.pem").path, pki.appendingPathComponent("root.pem").path) == 0 else {
+			print("FAIL: the test anchor could not be loaded"); exit(1)
+		}
 		let good = data("resp-valid.der"), expiredGood = data("resp-expired.der")
 		MockOCSP.set("/valid", .body(200, good))
 		MockOCSP.set("/expired", .body(200, expiredGood))
@@ -106,6 +122,33 @@ func unknown(_ label: String, _ reply: Reply) {
 		let revoked = status("revoked")
 		check(revoked?.status == 1 && revoked?.expiry != nil, "revoked certificate: revoked")
 		check(status("unknown")?.status == 2, "certificate the responder does not know: status unknown")
+
+		// A certificate that only borrows the intermediate's name.
+		MockOCSP.set("/forged", .body(200, good))
+		let forged = status("forged")
+		check(forged?.status == 2 && forged?.error != nil && MockOCSP.requests("/forged") == 0,
+			  "certificate from an impostor with the intermediate's name: status unknown, with no request sent")
+
+		// Forged and unauthorised answers, including good answers for the
+		// revoked certificate: none may be believed.
+		for (response, label) in [("revoked-forged", "a good answer for the revoked certificate from a self-signed responder"),
+								  ("revoked-forged-impostor", "a good answer for the revoked certificate signed by the impostor")] {
+			MockOCSP.set("/revoked", .body(200, data("resp-\(response).der")))
+			let result = status("revoked")
+			check(result?.status == 2, "\(label): status unknown, not good (\(result.map { "\($0.status)" } ?? "no answer"))")
+		}
+		MockOCSP.set("/revoked", .body(200, data("resp-revoked.der")))
+		for (response, label) in [("valid-noeku", "responder without OCSP Signing"), ("valid-otherca", "responder of another intermediate"),
+								  ("valid-selfsigned", "self-signed responder"), ("valid-expiredresponder", "expired responder"),
+								  ("valid-nocerts", "responder certificate missing"), ("valid-impostor", "impostor signature"),
+								  ("valid-nonext", "no nextUpdate"), ("duplicate", "two answers for one certificate")] {
+			unknown(label, .body(200, data("resp-\(response).der")))
+		}
+		MockOCSP.set("/probe", .body(200, data("resp-valid-direct.der")))
+		check(status("probe")?.status == 2, "the intermediate's own good answer about another certificate: status unknown")
+		MockOCSP.set("/valid", .body(200, data("resp-valid-direct.der")))
+		check(status("valid")?.status == 0, "a good answer signed by the intermediate itself: good")
+		MockOCSP.set("/valid", .body(200, good))
 
 		// Answers that are not about this certificate or not usable.
 		unknown("a good answer about another certificate", .body(200, good))
@@ -139,19 +182,30 @@ func unknown(_ label: String, _ reply: Reply) {
 		}
 		check(truncations == good.count - 1, "all \(good.count - 1) truncations of a good answer: status unknown (\(truncations))")
 
-		// Corrupted answers: only that each one completes without a memory
-		// error. (checkCert does not verify the responder's signature, so a
-		// corrupted status byte is not detectable; see the fix's notes.)
-		var answered = 0
-		for _ in 0..<2000 {
-			var bytes = [UInt8](good)
-			for _ in 0..<Int.random(in: 1...4, using: &random) {
-				bytes[Int.random(in: 0..<bytes.count, using: &random)] = UInt8.random(in: 0...255, using: &random)
+		// Corrupted answers: none may change the answer. Each is unknown, or
+		// (when only unsigned bytes such as the outer signature algorithm's
+		// parameters changed; ocsp-verify-check proves the signed data is
+		// then intact) gives exactly the signed status.
+		for (identity, answer, signed) in [("valid", good, Int32(0)), ("revoked", data("resp-revoked.der"), Int32(1))] {
+			var changed = 0, unknownCount = 0, other = 0
+			for _ in 0..<1000 {
+				var bytes = [UInt8](answer)
+				for _ in 0..<Int.random(in: 1...4, using: &random) {
+					bytes[Int.random(in: 0..<bytes.count, using: &random)] = UInt8.random(in: 0...255, using: &random)
+				}
+				guard Data(bytes) != answer else { continue }
+				changed += 1
+				MockOCSP.set("/\(identity)", .body(200, Data(bytes)))
+				switch status(identity)?.status {
+				case 2: unknownCount += 1
+				case signed: break
+				default: other += 1
+				}
 			}
-			MockOCSP.set("/probe", .body(200, Data(bytes)))
-			if let result = status("probe"), (0...2).contains(result.status) { answered += 1 }
+			MockOCSP.set("/\(identity)", .body(200, answer))
+			check(changed > 900 && other == 0 && unknownCount * 100 >= changed * 99,
+				  "\(changed) randomly corrupted \(identity) answers: \(unknownCount) unknown, the rest the signed status, none different (\(other))")
 		}
-		check(answered == 2000, "2,000 randomly corrupted answers each complete with a defined status")
 
 		// Repetition: the original defect failed about one check in eight.
 		var repeated = 0

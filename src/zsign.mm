@@ -14,6 +14,7 @@
 #include "openssl.h"
 #include "timer.h"
 #include "archive.h"
+#include "zag_ocsp.h"
 
 #import <Security/Security.h>
 #include <openssl/ocsp.h>
@@ -807,15 +808,41 @@ int checkCert(
 	}
 		
 	X509 *issuer = PEM_read_bio_X509(brother1, NULL, 0, NULL);
+	BIO_free(brother1);
+	X509_STORE *anchors = ZagOCSPAppleAnchors();
+#ifdef ZAG_OCSP_TESTING
+	if (ZagOCSPTestIssuer()) {
+		X509_free(issuer);
+		X509_STORE_free(anchors);
+		issuer = ZagOCSPTestIssuer();
+		anchors = ZagOCSPTestAnchors();
+		X509_up_ref(issuer);
+		X509_STORE_up_ref(anchors);
+	}
+#endif
 	
-	if (!cert || !issuer) {
+	if (!cert || !issuer || !anchors) {
+		X509_free(issuer);
+		X509_STORE_free(anchors);
 		completionHandler(2, nil, @"Error loading cert or issuer");
 		return -4;
+	}
+	
+	// The certificate must be signed by the Apple intermediate its issuer
+	// name selected, and that intermediate must chain to Apple Root CA.
+	const char *untrusted = NULL;
+	if (!ZagOCSPIssuerTrusted(cert, issuer, anchors, time(NULL), &untrusted)) {
+		X509_free(issuer);
+		X509_STORE_free(anchors);
+		completionHandler(2, nil, @(untrusted));
+		return -7;
 	}
 	
 	// Extract OCSP URL from cert
 	STACK_OF(ACCESS_DESCRIPTION)* aia = (STACK_OF(ACCESS_DESCRIPTION)*)X509_get_ext_d2i((X509*)cert, NID_info_access, 0, 0);
 	if (!aia) {
+		X509_free(issuer);
+		X509_STORE_free(anchors);
 		completionHandler(2, nil, @"No AIA (OCSP) extension found in certificate");
 		return -5;
 	}
@@ -832,6 +859,9 @@ int checkCert(
 	}
 	
 	if (!uri) {
+		sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
+		X509_free(issuer);
+		X509_STORE_free(anchors);
 		completionHandler(2, nil, @"No OCSP URI found in certificate.");
 		return -6;
 	}
@@ -839,7 +869,6 @@ int checkCert(
 	OCSP_REQUEST* req = OCSP_REQUEST_new();
 	OCSP_CERTID* cert_id = OCSP_cert_to_id(nullptr, (X509*)cert, issuer);
 	OCSP_request_add0_id(req, cert_id);  // Ownership transferred to request
-	cert_id = OCSP_cert_to_id(nullptr, (X509*)cert, issuer);
 	unsigned char* der = 0;
 	int len = i2d_OCSP_REQUEST(req, &der);
 	
@@ -854,33 +883,27 @@ int checkCert(
 		sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
 	}
 	OCSP_REQUEST_free(req);
-	X509_free(issuer);
-	BIO_free(brother1);
-	
+	// issuer and anchors are owned by the completion block, which runs once.
 	NSURLSession *session = [NSURLSession sharedSession];
 	NSURLSessionDataTask *task = [session dataTaskWithRequest:request
 											completionHandler:^(NSData * _Nullable data,
 																NSURLResponse * _Nullable response,
 																NSError * _Nullable error) {
 		if (error) {
-			OCSP_CERTID_free(cert_id);
+			X509_free(issuer);
+			X509_STORE_free(anchors);
 			completionHandler(2, nil, error.localizedDescription);
 			return;
 		}
 		
 		NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
 		if (httpResponse.statusCode == 200 && data) {
-			// You can save `data` or parse the response
-			// d2i reuses a non-NULL *out, so the response must start as NULL.
-			const unsigned char *respBytes = (const unsigned char *)[data bytes];
-			OCSP_RESPONSE *resp = d2i_OCSP_RESPONSE(NULL, &respBytes, (long)data.length);
-			OCSP_BASICRESP *basic = resp ? OCSP_response_get1_basic(resp) : NULL;
-			if (!basic) {
-				OCSP_RESPONSE_free(resp);
-				OCSP_CERTID_free(cert_id);
-				completionHandler(2, nil, @"Invalid OCSP response");
-				return;
-			}
+			// Only a verified, current answer about this certificate counts
+			// (zag_ocsp.h); anything else is status 2, unknown.
+			const char *why = NULL;
+			int status = ZagOCSPEvaluate(cert, issuer, anchors, (const unsigned char *)data.bytes, (long)data.length, time(NULL), &why);
+			X509_free(issuer);
+			X509_STORE_free(anchors);
 			ASN1_TIME *expirationDateAsn1 = X509_get_notAfter(cert);
 			NSString *fullDateString = [NSString stringWithFormat:@"20%s", expirationDateAsn1->data];
 			
@@ -890,20 +913,10 @@ int checkCert(
 			formatter.locale = NSLocale.currentLocale;
 			NSDate *expirationDate = [formatter dateFromString:fullDateString];
 			
-			int status, reason;
-			if (OCSP_resp_find_status(basic, cert_id, &status, &reason, NULL, NULL, NULL)) {
-				completionHandler(status, expirationDate, nil);
-			} else {
-				completionHandler(2, expirationDate, nil);
-			}
-			
-			OCSP_CERTID_free(cert_id);
-			OCSP_BASICRESP_free(basic);
-			OCSP_RESPONSE_free(resp);
-			
-			
+			completionHandler(status, expirationDate, status == ZAG_OCSP_UNKNOWN ? @(why) : nil);
 		} else {
-			OCSP_CERTID_free(cert_id);
+			X509_free(issuer);
+			X509_STORE_free(anchors);
 			completionHandler(2, nil, @"Invalid response or no data");
 			return;
 		}
