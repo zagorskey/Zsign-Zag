@@ -89,3 +89,23 @@ void password_check_fix_WHAT_THE_FUCK_free(NSString *path) {
 	// free my boy
 	BIO_free(in);
 }
+
+#include "zag_pkcs12_inspect.h"
+
+NSData * _Nullable ZagPKCS12Certificate(NSData *archive, NSString *password,
+                                        NSString * _Nullable * _Nullable reason) {
+    const char *pass = password.UTF8String;
+    if (!pass || strlen(pass) != [password lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) {
+        if (reason) *reason = @"password-encoding";
+        return nil;
+    }
+    std::vector<unsigned char> der;
+    const char *failure = zag::inspectPKCS12(
+        static_cast<const unsigned char *>(archive.bytes), archive.length, pass, der);
+    if (failure) {
+        if (reason) *reason = [NSString stringWithUTF8String:failure];
+        return nil;
+    }
+    if (reason) *reason = nil;
+    return [NSData dataWithBytes:der.data() length:der.size()];
+}

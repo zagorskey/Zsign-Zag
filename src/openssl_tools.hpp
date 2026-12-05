@@ -10,6 +10,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+NSData * _Nullable ZagPKCS12Certificate(NSData * _Nonnull archive, NSString * _Nonnull password,
+                                        NSString * _Nullable * _Nullable reason);
 bool p12_password_check(NSString *file, NSString *pass);
 void password_check_fix_WHAT_THE_FUCK(NSString *path);
 void password_check_fix_WHAT_THE_FUCK_free(NSString *path);

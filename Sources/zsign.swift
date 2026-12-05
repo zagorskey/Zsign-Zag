@@ -9,6 +9,15 @@ import Zsign
 
 public enum Zsign {
 
+    /// Inspect the original archive with the same OpenSSL family used for signing.
+    /// Returns only public certificate DER; never exports or stores the private key.
+    static public func inspectPKCS12(_ archive: Data, password: String) -> (certificate: Data?, failure: String?) {
+        var reason: NSString?
+        let certificate = ZagPKCS12Certificate(archive, password, &reason)
+        return (certificate, reason as String?)
+    }
+
+
     /// Apple Security basic X.509 policy, not installation authorization.
     static public func inspectAppleSecurityTrust(cms: Data) -> String {
         ZagInspectAppleSecurityTrust(cms)
