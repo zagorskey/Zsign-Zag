@@ -595,6 +595,12 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 		return 0;
 	}
 
+	// The file is mapped writable: refuse before changing anything in it.
+	if (NULL == m_pCodeSignSegment && m_uLoadCommandsFreeSpace < sizeof(codesignature_command)) {
+		ZLog::Error(">>> Can't find free space of LoadCommands for CodeSignature!\n");
+		return 0;
+	}
+
 	load_command* pseglc = (load_command*)m_pLinkEditSegment;
 	switch (BO(pseglc->cmd)) {
 	case LC_SEGMENT:
@@ -619,11 +625,6 @@ uint32_t ZArchO::ReallocCodeSignSpace(const string& strNewFile)
 
 	codesignature_command* pcslc = (codesignature_command*)m_pCodeSignSegment;
 	if (NULL == pcslc) {
-		if (m_uLoadCommandsFreeSpace < 4) {
-			ZLog::Error(">>> Can't find free space of LoadCommands for CodeSignature!\n");
-			return 0;
-		}
-
 		pcslc = (codesignature_command*)(m_pBase + m_uHeaderSize + BO(m_pHeader->sizeofcmds));
 		pcslc->cmd = BO(LC_CODE_SIGNATURE);
 		pcslc->cmdsize = BO((uint32_t)sizeof(codesignature_command));
