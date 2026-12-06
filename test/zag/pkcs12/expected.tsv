@@ -1,0 +1,89 @@
+# Zag Store PKCS#12 acceptance policy, case by case (zag_pkcs12.h).
+# fixture	password	expected
+# password: test-only | empty | nfc | nfd | special | emoji | long300 | wrong
+#           | test-only+LF | test-only+CR | test-only+SP | SP+test-only | test-only+NUL | latin1
+# expected: ok:<leaf1|ec> or the failure code.
+# Algorithms
+modern-aes256-sha256mac.p12	test-only	ok:leaf1
+legacy-rc2-3des-sha1mac.p12	test-only	ok:leaf1
+all-3des-sha1mac.p12	test-only	ok:leaf1
+aes256-sha1mac.p12	test-only	ok:leaf1
+aes128-sha256mac.p12	test-only	ok:leaf1
+aes256-sha512mac.p12	test-only	ok:leaf1
+aes256-sha384mac.p12	test-only	ok:leaf1
+3des-sha256mac.p12	test-only	ok:leaf1
+aeskey-rc2certs.p12	test-only	ok:leaf1
+rc4-128.p12	test-only	ok:leaf1
+rc2-128.p12	test-only	ok:leaf1
+des-cbc-pbes2.p12	test-only	ok:leaf1
+pbes2-aes256-prf-sha1.p12	test-only	ok:leaf1
+pbes2-aes256-prf-sha512.p12	test-only	ok:leaf1
+pbes2-aes192-prf-sha256.p12	test-only	ok:leaf1
+pbes2-aes256-prf-sha256-mac-sha224.p12	test-only	ok:leaf1
+pbes2-aes128-prf-sha1.p12	test-only	ok:leaf1
+pbmac1.p12	test-only	ok:leaf1
+pbmac1-sha512.p12	test-only	ok:leaf1
+pbmac1-unicode.p12	nfc	ok:leaf1
+pbmac1-unicode.p12	nfd	integrity-failed
+pbmac1-empty.p12	empty	ok:leaf1
+certs-unencrypted.p12	test-only	ok:leaf1
+all-unencrypted-with-mac.p12	test-only	ok:leaf1
+# Integrity protection is required
+no-mac.p12	test-only	no-integrity
+no-mac-legacy.p12	test-only	no-integrity
+# Iterations
+iter1.p12	test-only	ok:leaf1
+noiter.p12	test-only	ok:leaf1
+iter-600k.p12	test-only	ok:leaf1
+iter-2m.p12	test-only	ok:leaf1
+iter-mac-8m.p12	test-only	iteration-limit
+# Identities and chains
+with-chain.p12	test-only	ok:leaf1
+with-chain-legacy.p12	test-only	ok:leaf1
+chain-leaf-last.p12	test-only	ok:leaf1
+no-localkeyid.p12	test-only	ok:leaf1
+ec-p256.p12	test-only	ok:ec
+duplicate-identity.p12	test-only	ok:leaf1
+renewed-certificate-tagged.p12	test-only	ok:leaf1
+renewed-certificate-untagged.p12	test-only	ambiguous-certificate
+two-identities.p12	test-only	multiple-identities
+two-identities-reversed.p12	test-only	multiple-identities
+cert-only.p12	test-only	no-identity
+key-only.p12	test-only	no-identity
+key-mismatch.p12	test-only	key-mismatch
+key-only-with-foreign-certs.p12	test-only	key-mismatch
+# Passwords: exactly as typed, never trimmed or normalised
+empty-password.p12	empty	ok:leaf1
+empty-password-legacy.p12	empty	ok:leaf1
+null-password.p12	empty	ok:leaf1
+empty-password.p12	test-only	integrity-failed
+null-password.p12	test-only	integrity-failed
+unicode-nfc.p12	nfc	ok:leaf1
+unicode-nfd.p12	nfd	ok:leaf1
+unicode-nfd.p12	nfc	integrity-failed
+unicode-legacy.p12	nfc	ok:leaf1
+unicode-bytewise.p12	nfc	integrity-failed
+unicode-bytewise.p12	latin1	ok:leaf1
+special-chars.p12	special	ok:leaf1
+emoji-password.p12	emoji	ok:leaf1
+long-password.p12	long300	ok:leaf1
+modern-aes256-sha256mac.p12	wrong	integrity-failed
+legacy-rc2-3des-sha1mac.p12	wrong	integrity-failed
+modern-aes256-sha256mac.p12	test-only+LF	integrity-failed
+modern-aes256-sha256mac.p12	test-only+CR	integrity-failed
+modern-aes256-sha256mac.p12	test-only+SP	integrity-failed
+modern-aes256-sha256mac.p12	SP+test-only	integrity-failed
+modern-aes256-sha256mac.p12	test-only+NUL	password-encoding
+# Container
+trailing-newline.p12	test-only	ok:leaf1
+trailing-crlf.p12	test-only	ok:leaf1
+trailing-zeros.p12	test-only	ok:leaf1
+legacy-trailing-newline.p12	test-only	ok:leaf1
+trailing-padding-limit.p12	test-only	ok:leaf1
+trailing-padding-excess.p12	test-only	trailing-data
+trailing-payload.p12	test-only	trailing-data
+trailing-payload-after-newline.p12	test-only	trailing-data
+truncated.p12	test-only	malformed
+base64-text.p12	test-only	malformed
+pem-bundle.p12	test-only	malformed
+oversize.p12	test-only	too-large

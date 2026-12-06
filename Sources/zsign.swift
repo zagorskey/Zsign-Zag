@@ -9,6 +9,28 @@ import Zsign
 
 public enum Zsign {
 
+    /// The outcome of Zag Store's PKCS#12 acceptance policy (src/zag_pkcs12.h).
+    public struct PKCS12Inspection: Sendable, Equatable {
+        /// The signing certificate (DER) of the archive's single identity.
+        public let certificate: Data?
+        /// A stable failure code when the archive is refused.
+        public let failure: String?
+        /// Algorithm summary for diagnostics; contains no secret or identifier.
+        public let family: String
+    }
+
+    /// Inspects a PKCS#12 archive in memory with the password exactly as given
+    /// (an empty string is an explicitly empty password). Never exports or
+    /// keeps the private key. Costly for archives with many key-derivation
+    /// iterations (bounded by the policy): call it off the main thread.
+    static public func inspectPKCS12(_ archive: Data, password: String) -> PKCS12Inspection {
+        var failure: NSString?
+        var family: NSString?
+        let certificate: Data? = ZagPKCS12Inspect(archive, Data(password.utf8), &failure, &family)
+        return PKCS12Inspection(certificate: certificate, failure: certificate == nil ? (failure as String? ?? "unavailable") : nil,
+                                family: family as String? ?? "")
+    }
+
     /// Apple Security basic X.509 policy, not installation authorization.
     static public func inspectAppleSecurityTrust(cms: Data) -> String {
         ZagInspectAppleSecurityTrust(cms)

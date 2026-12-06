@@ -199,6 +199,7 @@ func securitySigner(_ keyFile: String, calls: UnsafeMutablePointer<Int>) -> (Dat
 		entitlementValues()
 		structure()
 		malformed()
+		pkcs12Policy()
 		print("SUCCESS: \(passed) strict signing checks passed")
 	}
 
@@ -477,5 +478,33 @@ func securitySigner(_ keyFile: String, calls: UnsafeMutablePointer<Int>) -> (Dat
 		let unknownIssuer = revocation("zagtest"), wrongPassword = revocation("wrong")
 		check(unknownIssuer.0 == 2 && unknownIssuer.1.contains("Unable to determine issuer"), "certificate import: a non-Apple certificate gets the same answer as before")
 		check(wrongPassword.0 == 2 && wrongPassword.1.contains("check your password"), "certificate import: a wrong password gets the same answer as before")
+	}
+
+	/// Archives accepted by import inspection are read by the signer, which
+	/// uses the same certificate; refused ones are refused for a stated reason.
+	static func pkcs12Policy() {
+		let unicode = "P\u{e4}ss-\u{5bc6}"
+		for (name, password) in [("good.p12", "zagtest"), ("good.legacy.p12", "zagtest"), ("good.pbmac1.p12", "zagtest"),
+								 ("good.empty.p12", ""), ("good.unicode.p12", unicode), ("good.chain.p12", "zagtest"),
+								 ("good.newline.p12", "zagtest")] {
+			let inspection = Zsign.inspectPKCS12(data(name), password: password)
+			check(inspection.certificate == data("good.der") && inspection.failure == nil,
+				  "\(name): import inspection accepts the archive and finds its signing certificate")
+			var message = ""
+			let app = makeApp(widget: false), provision = work.appendingPathComponent("policy-\(name).mobileprovision")
+			try! profile(bundle: appID).write(to: provision)
+			_ = Zsign.sign(appPath: app.path, provisionPath: provision.path, p12Path: pki.appendingPathComponent(name).path, p12Password: password) { _, error in
+				message = error?.localizedDescription ?? ""
+			}
+			check(message.contains("not issued by a supported Apple"), "\(name): the signer reads the same identity (stopped only by the chain check)")
+		}
+		check(Zsign.inspectPKCS12(data("good.p12"), password: "zagtest ").failure == "integrity-failed",
+			  "a password is used exactly as typed (a trailing space is a different password)")
+		check(Zsign.inspectPKCS12(data("good.nomac.p12"), password: "zagtest").failure == "no-integrity",
+			  "an archive without integrity protection is refused")
+		check(Zsign.inspectPKCS12(data("good.unicode.p12"), password: "Pa\u{308}ss-\u{5bc6}").failure == "integrity-failed",
+			  "a password is not Unicode-normalised")
+		check(!Zsign.inspectPKCS12(data("good.p12"), password: "zagtest").family.isEmpty,
+			  "inspection reports an algorithm summary")
 	}
 }

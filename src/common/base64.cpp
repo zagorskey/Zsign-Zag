@@ -6,6 +6,13 @@
 #define B2(a) (a >> 16 & 0xFF)
 #define B3(a) (a >> 24 & 0xFF)
 
+// The loops below read and write one byte at a time: the earlier word-sized
+// loads and stores were unaligned and ran past the input and the decode
+// buffer. The arithmetic is unchanged; SHL is a left shift that stays
+// defined for the -1 an invalid character yields, giving the same bits as
+// before on two's-complement targets.
+static inline int SHL(int v, int n) { return (int)((unsigned int)v << n); }
+
 jbase64::jbase64()
 {
 }
@@ -70,12 +77,11 @@ const char* jbase64::encode(const char* src, int src_len)
 	char* p64 = enc;
 	unsigned char* pcursor = (unsigned char*)src;
 	for (i = 0; i < src_len - 3; i += 3) {
-		unsigned long temp = *(unsigned long*)pcursor;
-		int b0 = get_b64_char((B0(temp) >> 2) & 0x3F);
-		int b1 = get_b64_char((B0(temp) << 6 >> 2 | B1(temp) >> 4) & 0x3F);
-		int b2 = get_b64_char((B1(temp) << 4 >> 2 | B2(temp) >> 6) & 0x3F);
-		int b3 = get_b64_char((B2(temp) << 2 >> 2) & 0x3F);
-		*((unsigned long*)p64) = b0 | b1 << 8 | b2 << 16 | b3 << 24;
+		unsigned long temp = (unsigned long)pcursor[0] | (unsigned long)pcursor[1] << 8 | (unsigned long)pcursor[2] << 16;
+		p64[0] = get_b64_char((B0(temp) >> 2) & 0x3F);
+		p64[1] = get_b64_char((B0(temp) << 6 >> 2 | B1(temp) >> 4) & 0x3F);
+		p64[2] = get_b64_char((B1(temp) << 4 >> 2 | B2(temp) >> 6) & 0x3F);
+		p64[3] = get_b64_char((B2(temp) << 2 >> 2) & 0x3F);
 		p64 += 4;
 		pcursor += 3;
 	}
@@ -111,18 +117,20 @@ const char* jbase64::decode(const char* src, int src_len, int* pdecode_len)
 		return "";
 	}
 
-	char* dec = new char[src_len];
+	// At most three bytes per group of four, three more for a partial last
+	// group, and the terminator: src_len + 4 covers every length.
+	char* dec = new char[src_len + 4];
 	m_array_decodes.push_back(dec);
 
 	int i = 0;
 	char* pbuf = dec;
 	unsigned char* psrc = (unsigned char*)src;
 	for (i = 0; i < src_len - 4; i += 4) {
-		unsigned long temp = *(unsigned long*)psrc;
-		int b0 = (get_b64_index((char)B0(temp)) << 2 | get_b64_index((char)B1(temp)) << 2 >> 6) & 0xFF;
-		int b1 = (get_b64_index((char)B1(temp)) << 4 | get_b64_index((char)B2(temp)) << 2 >> 4) & 0xFF;
-		int b2 = (get_b64_index((char)B2(temp)) << 6 | get_b64_index((char)B3(temp)) << 2 >> 2) & 0xFF;
-		*((unsigned long*)pbuf) = b0 | b1 << 8 | b2 << 16;
+		int c0 = get_b64_index((char)psrc[0]), c1 = get_b64_index((char)psrc[1]);
+		int c2 = get_b64_index((char)psrc[2]), c3 = get_b64_index((char)psrc[3]);
+		pbuf[0] = (char)((SHL(c0, 2) | SHL(c1, 2) >> 6) & 0xFF);
+		pbuf[1] = (char)((SHL(c1, 4) | SHL(c2, 2) >> 4) & 0xFF);
+		pbuf[2] = (char)((SHL(c2, 6) | SHL(c3, 2) >> 2) & 0xFF);
 		psrc += 4;
 		pbuf += 3;
 	}
@@ -134,16 +142,16 @@ const char* jbase64::decode(const char* src, int src_len, int* pdecode_len)
 			*(((unsigned char*)&temp) + j) = *psrc++;
 		}
 
-		int b0 = (get_b64_index((char)B0(temp)) << 2 | get_b64_index((char)B1(temp)) << 2 >> 6) & 0xFF;
+		int b0 = (SHL(get_b64_index((char)B0(temp)), 2) | SHL(get_b64_index((char)B1(temp)), 2) >> 6) & 0xFF;
 		*pbuf++ = b0;
 
 		if ('=' != B1(temp) && '=' != B2(temp)) {
-			int b1 = (get_b64_index((char)B1(temp)) << 4 | get_b64_index((char)B2(temp)) << 2 >> 4) & 0xFF;
+			int b1 = (SHL(get_b64_index((char)B1(temp)), 4) | SHL(get_b64_index((char)B2(temp)), 2) >> 4) & 0xFF;
 			*pbuf++ = b1;
 		}
 
 		if ('=' != B2(temp) && '=' != B3(temp)) {
-			int b2 = (get_b64_index((char)B2(temp)) << 6 | get_b64_index((char)B3(temp)) << 2 >> 2) & 0xFF;
+			int b2 = (SHL(get_b64_index((char)B2(temp)), 6) | SHL(get_b64_index((char)B3(temp)), 2) >> 2) & 0xFF;
 			*pbuf++ = b2;
 		}
 	}

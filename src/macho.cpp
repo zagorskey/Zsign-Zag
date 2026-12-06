@@ -200,8 +200,11 @@ bool ZMachO::ReallocCodeSignSpace()
 			return false;
 		}
 
+		// Each slice starts on a 16 KiB boundary and the file ends with the last
+		// slice: codesign rejects a universal binary with data after its last
+		// architecture ("main executable failed strict validation").
 		uint32_t uFatHeaderSize = sizeof(fat_header) + (uint32_t)arrArches.size() * sizeof(fat_arch);
-		uint32_t uPadding1 = (uAlign - uFatHeaderSize % uAlign);
+		uint32_t uPadding1 = (uAlign - uFatHeaderSize % uAlign) % uAlign;
 		uint32_t uOffset = uFatHeaderSize + uPadding1;
 		for (size_t i = 0; i < arrArches.size(); i++) {
 			fat_arch& arch = arrArches[i];
@@ -212,7 +215,7 @@ bool ZMachO::ReallocCodeSignSpace()
 			arch.size = (FAT_MAGIC == fath.magic) ? uMachOSize : BE(uMachOSize);
 
 			uOffset += uMachOSize;
-			uOffset = uOffset + (uAlign - uOffset % uAlign);
+			uOffset += (uAlign - uOffset % uAlign) % uAlign;
 		}
 
 		string strNewFatMachOFile = m_strFile + ".fato";
@@ -239,7 +242,9 @@ bool ZMachO::ReallocCodeSignSpace()
 				return false;
 			}
 			string strPadding;
-			strPadding.append((uAlign - sSize % uAlign), 0);
+			if (i + 1 < arrArches.size()) {
+				strPadding.append((uAlign - sSize % uAlign) % uAlign, 0);
+			}
 
 			ZFile::AppendFile(strNewFatMachOFile.c_str(), (const char*)pData, sSize);
 			ZFile::AppendFile(strNewFatMachOFile.c_str(), strPadding);

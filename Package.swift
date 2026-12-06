@@ -23,7 +23,8 @@ let package = Package(
 		),
 	],
 	dependencies: [
-		.package(url: "https://github.com/krzyzanowskim/OpenSSL", from: "3.3.3001")
+		// 3.6.5 is what the app ships and tests against; PBMAC1 needs at least 3.4.
+		.package(url: "https://github.com/krzyzanowskim/OpenSSL", from: "3.6.5000")
 	],
 	targets: [
 		.target(
@@ -42,8 +43,10 @@ let package = Package(
 				"macho.cpp",
 				"openssl.cpp",
 				"openssl_tools.mm",
+				"zag_pkcs12.cpp",
 				"signing.cpp",
 				"zag_components.cpp",
+				"zag_ocsp.cpp",
 				"zsign.mm",
 				"common/base64.cpp",
 				"common/fs.cpp",

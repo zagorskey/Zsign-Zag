@@ -7,6 +7,7 @@
 
 #include "openssl_tools.hpp"
 #include "common.h"
+#include "zag_pkcs12.h"
 
 #include <openssl/pem.h>
 #include <openssl/cms.h>
@@ -31,7 +32,10 @@ bool p12_password_check(NSString *file, NSString *pass) {
 		return false;
 	}
 	
-	OSSL_PROVIDER_load(NULL, "legacy");
+	// Loading only "legacy" here used to switch off OpenSSL's implicit
+	// "default" provider when this was the process's first OpenSSL use, and
+	// then no archive could be verified.
+	zag::ensureOpenSSLProviders();
 	
 	PKCS12 *p12 = d2i_PKCS12_bio(bio, NULL);
 	BIO_free(bio);
@@ -41,16 +45,9 @@ bool p12_password_check(NSString *file, NSString *pass) {
 		return false;
 	}
 	
-	if( PKCS12_verify_mac(p12, NULL, 0) ) {
-		return true;
-	} else if( PKCS12_verify_mac(p12, strPass.c_str(), -1) ) {
-		return true;
-	} else {
-		return false;
-	}
-	
+	const bool verified = PKCS12_verify_mac(p12, NULL, 0) || PKCS12_verify_mac(p12, strPass.c_str(), -1);
 	PKCS12_free(p12);
-	return false;
+	return verified;
 }
 
 // This is fucking bullshit IMO.
@@ -88,4 +85,13 @@ void password_check_fix_WHAT_THE_FUCK_free(NSString *path) {
 	if (cms) CMS_ContentInfo_free(cms);
 	// free my boy
 	BIO_free(in);
+}
+
+NSData *ZagPKCS12Inspect(NSData *archive, NSData *password, NSString **failure, NSString **family) {
+	zag::PKCS12Identity identity;
+	const bool accepted = zag::inspectPKCS12(static_cast<const unsigned char *>(archive.bytes), archive.length,
+	                                         static_cast<const char *>(password.bytes), password.length, identity);
+	if (family) *family = [NSString stringWithUTF8String:identity.family.c_str()];
+	if (failure) *failure = accepted ? nil : [NSString stringWithUTF8String:identity.failure.c_str()];
+	return accepted ? [NSData dataWithBytes:identity.leafDER.data() length:identity.leafDER.size()] : nil;
 }

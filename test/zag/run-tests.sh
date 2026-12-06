@@ -20,7 +20,7 @@ trap 'rm -rf "$WORK"' EXIT
 TARGET="$(uname -m)-apple-macos$(sw_vers -productVersion | cut -d. -f1)"
 FLAGS=(-target "$TARGET" -std=c++17 -w -O1 -I"$SRC" -I"$SRC/common" -I"$SSL/include")
 mkdir -p "$WORK/obj" "$WORK/include"
-for f in archo.cpp bundle.cpp macho.cpp openssl.cpp signing.cpp zag_components.cpp \
+for f in archo.cpp bundle.cpp macho.cpp openssl.cpp signing.cpp zag_components.cpp zag_ocsp.cpp zag_pkcs12.cpp \
 	common/base64.cpp common/fs.cpp common/json.cpp common/log.cpp common/sha.cpp common/timer.cpp common/util.cpp; do
 	clang++ "${FLAGS[@]}" -c "$SRC/$f" -o "$WORK/obj/${f//\//_}.o" &
 done
@@ -67,6 +67,14 @@ authorityKeyIdentifier=keyid"
 leaf other test "$CODE"
 "$OPENSSL" pkcs12 -export -inkey "$A/good.key" -in "$A/good.pem" -passout pass:zagtest -out "$A/good.p12"
 "$OPENSSL" pkcs12 -export -legacy -inkey "$A/good.key" -in "$A/good.pem" -passout pass:zagtest -out "$A/good.legacy.p12"
+# Archive shapes the import policy accepts (src/zag_pkcs12.h); the signer
+# must read each one and use the same certificate as import inspection.
+"$OPENSSL" pkcs12 -export -pbmac1_pbkdf2 -inkey "$A/good.key" -in "$A/good.pem" -passout pass:zagtest -out "$A/good.pbmac1.p12"
+"$OPENSSL" pkcs12 -export -inkey "$A/good.key" -in "$A/good.pem" -passout pass: -out "$A/good.empty.p12"
+"$OPENSSL" pkcs12 -export -inkey "$A/good.key" -in "$A/good.pem" -passout "pass:$(printf 'P\xc3\xa4ss-\xe5\xaf\x86')" -out "$A/good.unicode.p12"
+"$OPENSSL" pkcs12 -export -inkey "$A/good.key" -in "$A/good.pem" -certfile "$A/test.pem" -passout pass:zagtest -out "$A/good.chain.p12"
+cp "$A/good.p12" "$A/good.newline.p12"; printf '\n' >> "$A/good.newline.p12"
+"$OPENSSL" pkcs12 -export -nomac -inkey "$A/good.key" -in "$A/good.pem" -passout pass:zagtest -out "$A/good.nomac.p12"
 # Invalid chains: an issuer that is not an authority, an expired
 # intermediate, and a self-signed leaf.
 leaf notca good "$CODE"
@@ -123,3 +131,6 @@ der_case booleans '<key>get-task-allow</key><true/><key>com.apple.developer.heal
 der_case integers '<key>a</key><integer>0</integer><key>b</key><integer>127</integer><key>c</key><integer>128</integer><key>d</key><integer>300</integer><key>e</key><integer>65535</integer><key>f</key><integer>-1</integer>'
 der_case nested '<key>z-dict</key><dict><key>inner</key><string>x</string><key>flag</key><false/><key>deeper</key><dict><key>b</key><true/><key>a</key><array><string>1</string><string>2</string></array></dict></dict><key>a-list</key><array><string>TESTTEAM01.*</string><string>com.apple.token</string></array>'
 echo "SUCCESS: 3 DER entitlement comparisons with codesign passed"
+
+# The PKCS#12 acceptance policy matrix, the website tool and its export.
+"$HERE/pkcs12/run-pkcs12-tests.sh"

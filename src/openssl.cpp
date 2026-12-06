@@ -1,6 +1,7 @@
 #include "common.h"
 #include "base64.h"
 #include "openssl.h"
+#include "zag_pkcs12.h"
 #include <openssl/pem.h>
 #include <openssl/cms.h>
 #include <openssl/err.h>
@@ -682,6 +683,8 @@ bool ZSignAsset::Init(
 
 bool ZSignAsset::LoadPrivateKey(const string& strKeyData, const string& strPassword, void** ppKey, void** ppCert)
 {
+	// Both providers first, whichever certificate operation runs first.
+	zag::ensureOpenSSLProviders();
 	EVP_PKEY* evpPKey = NULL;
 	X509* x509Cert = NULL;
 	BIO* bioPKey = BIO_new_mem_buf(strKeyData.data(), (int)strKeyData.size());
@@ -692,7 +695,6 @@ bool ZSignAsset::LoadPrivateKey(const string& strKeyData, const string& strPassw
 			evpPKey = d2i_PrivateKey_bio(bioPKey, NULL);
 			if (NULL == evpPKey) {
 				BIO_reset(bioPKey);
-				OSSL_PROVIDER_load(NULL, "legacy");
 				PKCS12* p12 = d2i_PKCS12_bio(bioPKey, NULL);
 				if (NULL != p12) {
 					if (0 == PKCS12_parse(p12, strPassword.c_str(), &evpPKey, &x509Cert, NULL)) {
