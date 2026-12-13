@@ -341,6 +341,24 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		}
 	}
 
+	// The conventional certificate route can supply independently
+	// resolved entitlements without changing its signing identity.
+	const string* componentEntitlements = NULL;
+
+	if (!m_mapComponentEntitlements.empty()) {
+		auto it = m_mapComponentEntitlements.find(strFolder);
+
+		if (it != m_mapComponentEntitlements.end()) {
+			componentEntitlements = &it->second;
+			m_setUsedComponentEntitlements.insert(strFolder);
+		} else if (strFolder == "/" ||
+				   ZFile::IsPathSuffix(strFolder, ".app") ||
+				   ZFile::IsPathSuffix(strFolder, ".appex")) {
+			signFailedFiles += strFolder + ": missing component entitlements\n";
+			return false;
+		}
+	}
+
 	ZFile::CreateFolderV("%s/_CodeSignature", strBaseFolder.c_str());
 	string strCodeResFile = strBaseFolder + "/_CodeSignature/CodeResources";
 
@@ -394,6 +412,26 @@ bool ZBundle::SignNode(jvalue& jvNode)
 			}
 		}
 	}
+
+	// Restore the shared signing asset even when signing fails.
+	struct ScopedEntitlements {
+		ZSignAsset* asset;
+		string previous;
+
+		ScopedEntitlements(ZSignAsset* a, const string* value)
+			: asset(value ? a : NULL) {
+			if (asset) {
+				previous = asset->m_strEntitleData;
+				asset->m_strEntitleData = *value;
+			}
+		}
+
+		~ScopedEntitlements() {
+			if (asset) asset->m_strEntitleData.swap(previous);
+		}
+	};
+
+	ScopedEntitlements scoped(pAsset, componentEntitlements);
 
 	if (!macho.Sign(pAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
 		signFailedFiles += strExePath;
@@ -531,6 +569,7 @@ bool ZBundle::SignFolder(ZSignAsset* pSignAsset,
 							bool bEnableCache,
 							bool excludeProvisioning)
 {
+	m_setUsedComponentEntitlements.clear();
 	m_bForceSign = bForce;
 	m_pSignAsset = pSignAsset;
 	m_bWeakInject = bWeakInject;
@@ -615,6 +654,12 @@ bool ZBundle::SignFolder(ZSignAsset* pSignAsset,
 	ZLog::PrintV(">>> Exclude MobileProvision: \t%s\n", excludeProvisioning ? "NO" : "YES");
 
 	if (SignNode(jvRoot)) {
+		if (m_setUsedComponentEntitlements.size() !=
+			m_mapComponentEntitlements.size()) {
+			signFailedFiles += "Unmatched component entitlement entry\n";
+			return false;
+		}
+
 		if (bEnableCache) {
 			ZFile::CreateFolder("./.zsign_cache");
 			jvRoot.style_write_to_file("./.zsign_cache/%s.json", strCacheName.c_str());

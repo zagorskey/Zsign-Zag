@@ -113,9 +113,10 @@ public enum Zsign {
 		adhoc: Bool = false,
 		removeProvision: Bool = false,
 		sha256Only: Bool = false,
+		componentEntitlements: [String: Data] = [:],
 		completion: ((Bool, Error?) -> Void)? = nil
 	) -> Bool {
-		if zsign(
+		if ZagSignWithComponentEntitlements(
 			appPath,
 			provisionPath,
 			p12Path,
@@ -127,6 +128,7 @@ public enum Zsign {
 			adhoc,
 			removeProvision,
 			sha256Only,
+			componentEntitlements,
 			completion.map { callback in
 				{ success, error in
 					callback(success, error)

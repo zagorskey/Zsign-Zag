@@ -4,6 +4,7 @@
 #include "openssl.h"
 #include <vector>
 #include <map>
+#include <set>
 
 class ZBundle
 {
@@ -51,4 +52,6 @@ public:
 	// entitlements; any other nested bundle except frameworks is refused.
 	bool						m_bStrict;
 	map<string, ZSignAsset*>	m_mapComponentAssets;
+	map<string, string> m_mapComponentEntitlements;
+	set<string> m_setUsedComponentEntitlements;
 };

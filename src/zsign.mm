@@ -673,7 +673,7 @@ bool ChangeDylibPath(NSString *filePath, NSString *oldPath, NSString *newPath) {
 	}
 }
 
-int zsign(
+int ZagSignWithComponentEntitlements(
 	NSString *app,
 	NSString *prov,
 	NSString *key,
@@ -685,6 +685,7 @@ int zsign(
 	bool adhoc,
 	bool excludeprovion,
 	bool sha256Only,
+	NSDictionary<NSString *, NSData *> *componentEntitlements,
 	void(^completionHandler)(BOOL success, NSError *error)
 ) {
 	ZTimer atimer;
@@ -740,6 +741,23 @@ int zsign(
 	
 	atimer.Reset();
 	ZBundle bundle;
+
+	for (NSString *path in componentEntitlements) {
+		NSData *data = componentEntitlements[path];
+
+		if (!data.length || !path.UTF8String) {
+			return -1;
+		}
+
+		bundle.m_mapComponentEntitlements[path.UTF8String] =
+			string((const char *)data.bytes, data.length);
+	}
+
+	if (!bundle.m_mapComponentEntitlements.empty() &&
+		!bundle.m_mapComponentEntitlements.count("/")) {
+		return -1;
+	}
+
 	bool bRet = bundle.SignFolder(&zsa, strFolder, strBundleId, strBundleVersion, strDisplayName, arrDylibFiles, bForce, bWeakInject, bEnableCache, excludeprovion);
 	ZLog::PrintV(">>> Signing:\t%s %s\n", strPath.c_str(), (bAdhoc ? " (Ad-hoc)" : ""));
 	atimer.PrintResult(bRet, ">>> Signed %s!", bRet ? "OK" : "Failed");
@@ -752,12 +770,35 @@ int zsign(
 		signError = [NSError errorWithDomain:@"Failed to Sign" code:-1 userInfo:userInfo];
 	}
 	
-	completionHandler(bRet, signError);
+	if (completionHandler) completionHandler(bRet, signError);
 	
 	gtimer.Print(">>> Done.");
 	return bRet ? 0 : -1;
 }
 
+
+
+int zsign(
+	NSString *app,
+	NSString *prov,
+	NSString *key,
+	NSString *pass,
+	NSString *entitlement,
+	NSString *bundleid,
+	NSString *displayname,
+	NSString *bundleversion,
+	bool adhoc,
+	bool excludeprovion,
+	bool sha256Only,
+	void(^completionHandler)(BOOL success, NSError *error)
+) {
+	return ZagSignWithComponentEntitlements(
+		app, prov, key, pass, entitlement,
+		bundleid, displayname, bundleversion,
+		adhoc, excludeprovion, sha256Only,
+		nil, completionHandler
+	);
+}
 
 int checkCert(
 	NSString *prov,

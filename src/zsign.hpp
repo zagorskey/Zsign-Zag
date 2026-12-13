@@ -43,6 +43,22 @@ int zsign(
 	void(^completionHandler)(BOOL success, NSError *error)
 );
 
+int ZagSignWithComponentEntitlements(
+	NSString *app,
+	NSString *prov,
+	NSString *key,
+	NSString *pass,
+	NSString *entitlement,
+	NSString *bundleid,
+	NSString *displayname,
+	NSString *bundleversion,
+	bool adhoc,
+	bool dontGenerateEmbeddedMobileProvision,
+	bool sha256Only,
+	NSDictionary<NSString *, NSData *> *componentEntitlements,
+	void(^completionHandler)(BOOL success, NSError *error)
+);
+
 /// Zag strict signing: the app and each extension with its own profile and
 /// entitlements (`components`: "" for the app, "PlugIns/X.appex" for each
 /// extension, each {"provision": NSData, "entitlements": NSData}), by one
