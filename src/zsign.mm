@@ -867,13 +867,34 @@ int checkCert(
 	}
 	
 	OCSP_REQUEST* req = OCSP_REQUEST_new();
-	OCSP_CERTID* cert_id = OCSP_cert_to_id(nullptr, (X509*)cert, issuer);
-	OCSP_request_add0_id(req, cert_id);  // Ownership transferred to request
-	unsigned char* der = 0;
+	OCSP_CERTID* cert_id = OCSP_cert_to_id(nullptr, cert, issuer);
+
+	if (!req || !cert_id || !OCSP_request_add0_id(req, cert_id)) {
+		OCSP_CERTID_free(cert_id);
+		OCSP_REQUEST_free(req);
+		sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
+		X509_free(issuer);
+		X509_STORE_free(anchors);
+		completionHandler(2, nil, @"Unable to construct OCSP request.");
+		return -8;
+	}
+
+	unsigned char* der = nullptr;
 	int len = i2d_OCSP_REQUEST(req, &der);
+
+	if (len <= 0 || !der) {
+		OPENSSL_free(der);
+		OCSP_REQUEST_free(req);
+		sk_ACCESS_DESCRIPTION_pop_free(aia, ACCESS_DESCRIPTION_free);
+		X509_free(issuer);
+		X509_STORE_free(anchors);
+		completionHandler(2, nil, @"Unable to encode OCSP request.");
+		return -9;
+	}
 	
 	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:(const char *)uri->data]]];
 	[request setHTTPMethod:@"POST"];
+	[request setTimeoutInterval:15.0];
 	[request setHTTPBody:[NSData dataWithBytes:der length:len]];
 	[request setValue:@"application/ocsp-request" forHTTPHeaderField:@"Content-Type"];
 	[request setValue:@"application/ocsp-response" forHTTPHeaderField:@"Accept"];
@@ -904,14 +925,15 @@ int checkCert(
 			int status = ZagOCSPEvaluate(cert, issuer, anchors, (const unsigned char *)data.bytes, (long)data.length, time(NULL), &why);
 			X509_free(issuer);
 			X509_STORE_free(anchors);
-			ASN1_TIME *expirationDateAsn1 = X509_get_notAfter(cert);
-			NSString *fullDateString = [NSString stringWithFormat:@"20%s", expirationDateAsn1->data];
-			
-			NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-			formatter.dateFormat = @"yyyyMMddHHmmss'Z'";
-			formatter.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
-			formatter.locale = NSLocale.currentLocale;
-			NSDate *expirationDate = [formatter dateFromString:fullDateString];
+			// Decode both ASN.1 UTCTime and GeneralizedTime without
+			// depending on the device language or calendar.
+			NSDate *expirationDate = nil;
+			struct tm expiration = {};
+			const ASN1_TIME *notAfter = X509_get0_notAfter(cert);
+			if (notAfter && ASN1_TIME_to_tm(notAfter, &expiration) == 1) {
+				expirationDate = [NSDate dateWithTimeIntervalSince1970:
+					(NSTimeInterval)timegm(&expiration)];
+			}
 			
 			completionHandler(status, expirationDate, status == ZAG_OCSP_UNKNOWN ? @(why) : nil);
 		} else {
