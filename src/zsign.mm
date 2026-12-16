@@ -1065,3 +1065,53 @@ bool ZagVerifyComponents(
 	}
 	return ok;
 }
+
+bool ZagSignMachOFiles(
+	NSArray<NSString *> *files,
+	NSString *prov,
+	NSString *key,
+	NSString *pass,
+	NSString *identifier,
+	NSString **teamIdentifier,
+	NSString **error
+) {
+	#define ZAG_FAIL(...) do { if (error) { *error = [NSString stringWithFormat:__VA_ARGS__]; } return false; } while (0)
+	if (identifier.length == 0) {
+		ZAG_FAIL(@"No code identifier.");
+	}
+	ZSignAsset zsa;
+	if (!zsa.Init("", key.UTF8String ?: "", prov.UTF8String ?: "", "", pass.UTF8String ?: "", false, false, false)) {
+		ZAG_FAIL(@"The certificate or provisioning profile could not be read.");
+	}
+	if (NULL == zsa.m_x509Intermediate) {
+		ZAG_FAIL(@"%s", zsa.m_strChainError.empty() ? "No supported Apple certificate chain." : zsa.m_strChainError.c_str());
+	}
+	zsa.m_bOmitLibraryEntitlements = true;     // guest libraries are dlopened by the host
+	if (teamIdentifier) {
+		*teamIdentifier = [NSString stringWithUTF8String:zsa.m_strTeamId.c_str()];
+	}
+	NSFileManager *fm = NSFileManager.defaultManager;
+	for (NSString *file in files) {
+		NSString *copy = [file.stringByDeletingLastPathComponent stringByAppendingPathComponent:
+			[@".zag-sign-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+		NSError *copyError = nil;
+		if (![fm copyItemAtPath:file toPath:copy error:&copyError]) {
+			ZAG_FAIL(@"%@: %@", file.lastPathComponent, copyError.localizedDescription);
+		}
+		bool ok = false;
+		{
+			ZMachO macho;
+			ok = macho.Init(copy.UTF8String) && macho.Sign(&zsa, true, identifier.UTF8String, "", "", "");
+		}
+		if (ok) {
+			ZMachO check;
+			ok = check.Init(copy.UTF8String) && check.CheckSignature();
+		}
+		if (!ok || rename(copy.fileSystemRepresentation, file.fileSystemRepresentation) != 0) {
+			[fm removeItemAtPath:copy error:nil];
+			ZAG_FAIL(@"Signing failed: %@", file.lastPathComponent);
+		}
+	}
+	return true;
+	#undef ZAG_FAIL
+}

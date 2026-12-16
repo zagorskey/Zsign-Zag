@@ -84,6 +84,10 @@ public:
 	bool	m_bAdhoc;
 	bool	m_bSHA256Only;
 	bool	m_bSingleBinary;
+	// Zag Containers guest mode: libraries get no entitlements blob at all, as
+	// codesign writes them. iOS refuses to dlopen a guest library from outside
+	// an app bundle when it carries an (even empty) XML entitlements blob.
+	bool	m_bOmitLibraryEntitlements = false;
 	string	m_strTeamId;
 	string	m_strSubjectCN;
 	string	m_strProvData;

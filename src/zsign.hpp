@@ -88,6 +88,23 @@ bool ZagVerifyComponents(
 	NSString **error
 );
 
+// Zag Containers: signs each Mach-O file on its own (no bundle seal, no
+// entitlements for non-executables) under one code identifier, the
+// container host's bundle identifier. Code a container host loads is
+// validated against the host's provisioning profile, so every guest
+// binary carries the host's identifier. Each file is signed in a copy that
+// then replaces the original as a new inode. Returns NO with *error set on
+// the first failure; files already signed stay signed.
+bool ZagSignMachOFiles(
+	NSArray<NSString *> *files,
+	NSString *prov,
+	NSString *key,
+	NSString *pass,
+	NSString *identifier,
+	NSString **teamIdentifier,
+	NSString **error
+);
+
 int checkCert(
 	NSString *prov,
 	NSString *key,

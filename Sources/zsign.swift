@@ -181,6 +181,23 @@ public enum Zsign {
 		return ZagVerifyComponents(appPath, certificate, input, &error) ? nil : (error as String? ?? "Not verified.")
 	}
 
+	/// Zag Containers: signs each Mach-O in `files` individually under
+	/// `identifier` (the container host's bundle identifier), with the
+	/// certificate's identity. Returns the profile's team identifier, or
+	/// throws the reason it failed.
+	static public func signMachOFiles(
+		_ files: [String],
+		provisionPath: String,
+		p12Path: String,
+		p12Password: String,
+		identifier: String
+	) -> (team: String?, error: String?) {
+		var team: NSString?
+		var error: NSString?
+		let ok = ZagSignMachOFiles(files, provisionPath, p12Path, p12Password, identifier, &team, &error)
+		return (team as String?, ok ? nil : (error as String? ?? "Signing failed."))
+	}
+
 	/// Check revokage
 	/// - Parameters:
 	///   - provisionPath: Relative path to a provisioning file (i.e. `samara.mobileprovision`)
