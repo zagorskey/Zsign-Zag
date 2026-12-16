@@ -198,6 +198,18 @@ public enum Zsign {
 		return (team as String?, ok ? nil : (error as String? ?? "Signing failed."))
 	}
 
+	/// Signs guest code through the Store's Keychain callback. No exported key or temporary profile.
+	static public func signMachOFiles(
+		_ files: [String], profile: Data, certificate: Data, signer: @escaping (Data) -> Data?,
+		identifier: String, extraIntermediates: [Data] = []
+	) -> (team: String?, error: String?) {
+		var team: NSString?
+		var error: NSString?
+		let ok = ZagSignGuestWithKey(files, profile, certificate, { $0.flatMap(signer) },
+			extraIntermediates, identifier, &team, &error)
+		return (team as String?, ok ? nil : (error as String? ?? "Guest signing failed."))
+	}
+
 	/// Check revokage
 	/// - Parameters:
 	///   - provisionPath: Relative path to a provisioning file (i.e. `samara.mobileprovision`)

@@ -998,6 +998,23 @@ static string ZagString(NSData *data)
 	return data ? string((const char *)data.bytes, data.length) : string();
 }
 
+static ZagRawSigner ZagSignerCallback(ZagRawSignerBlock signer) {
+	if (signer) {
+		ZagRawSignerBlock block = [signer copy];
+		return [block](const string& digestInfo, string& signature) {
+			@autoreleasepool {
+				NSData *result = block([NSData dataWithBytes:digestInfo.data() length:digestInfo.size()]);
+				if (!result) {
+					return false;
+				}
+				signature.assign((const char *)result.bytes, result.length);
+				return true;
+			}
+		};
+	}
+	return {};
+}
+
 bool ZagSignComponents(
 	NSString *app,
 	NSData *certificate,
@@ -1022,19 +1039,7 @@ bool ZagSignComponents(
 		NSDictionary<NSString *, NSData *> *component = components[path];
 		request.components[path.UTF8String] = { ZagString(component[@"provision"]), ZagString(component[@"entitlements"]) };
 	}
-	if (signer) {
-		ZagRawSignerBlock block = [signer copy];
-		request.signer = [block](const string& digestInfo, string& signature) {
-			@autoreleasepool {
-				NSData *result = block([NSData dataWithBytes:digestInfo.data() length:digestInfo.size()]);
-				if (!result) {
-					return false;
-				}
-				signature.assign((const char *)result.bytes, result.length);
-				return true;
-			}
-		};
-	}
+	request.signer = ZagSignerCallback(signer);
 
 	string strError;
 	bool ok = ZagSignApp(request, strError);
@@ -1066,6 +1071,9 @@ bool ZagVerifyComponents(
 	return ok;
 }
 
+static bool ZagSignGuestFiles(NSArray<NSString *> *files, ZSignAsset& zsa,
+                               NSString *identifier, NSString **teamIdentifier, NSString **error);
+
 bool ZagSignMachOFiles(
 	NSArray<NSString *> *files,
 	NSString *prov,
@@ -1075,13 +1083,41 @@ bool ZagSignMachOFiles(
 	NSString **teamIdentifier,
 	NSString **error
 ) {
+	ZSignAsset zsa;
+	if (!zsa.Init("", key.UTF8String ?: "", prov.UTF8String ?: "", "", pass.UTF8String ?: "", false, false, false)) {
+		if (error) *error = @"The certificate or provisioning profile could not be read.";
+		return false;
+	}
+	return ZagSignGuestFiles(files, zsa, identifier, teamIdentifier, error);
+}
+
+bool ZagSignGuestWithKey(
+	NSArray<NSString *> *files,
+	NSData *profile,
+	NSData *certificate,
+	ZagRawSignerBlock signer,
+	NSArray<NSData *> *extraIntermediates,
+	NSString *identifier,
+	NSString **teamIdentifier,
+	NSString **error
+) {
+	ZSignAsset asset;
+	string failure;
+	vector<string> chain;
+	for (NSData *intermediate in extraIntermediates) chain.push_back(ZagString(intermediate));
+	if (!signer || !asset.InitStrict(ZagString(certificate), "", "", ZagSignerCallback(signer),
+			ZagString(profile), "<plist version=\"1.0\"><dict/></plist>", chain, failure)) {
+		if (error) *error = [NSString stringWithUTF8String:failure.c_str()];
+		return false;
+	}
+	return ZagSignGuestFiles(files, asset, identifier, teamIdentifier, error);
+}
+
+static bool ZagSignGuestFiles(NSArray<NSString *> *files, ZSignAsset& zsa,
+                               NSString *identifier, NSString **teamIdentifier, NSString **error) {
 	#define ZAG_FAIL(...) do { if (error) { *error = [NSString stringWithFormat:__VA_ARGS__]; } return false; } while (0)
 	if (identifier.length == 0) {
 		ZAG_FAIL(@"No code identifier.");
-	}
-	ZSignAsset zsa;
-	if (!zsa.Init("", key.UTF8String ?: "", prov.UTF8String ?: "", "", pass.UTF8String ?: "", false, false, false)) {
-		ZAG_FAIL(@"The certificate or provisioning profile could not be read.");
 	}
 	if (NULL == zsa.m_x509Intermediate) {
 		ZAG_FAIL(@"%s", zsa.m_strChainError.empty() ? "No supported Apple certificate chain." : zsa.m_strChainError.c_str());

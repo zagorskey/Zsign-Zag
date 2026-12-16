@@ -105,6 +105,17 @@ bool ZagSignMachOFiles(
 	NSString **error
 );
 
+bool ZagSignGuestWithKey(
+	NSArray<NSString *> *files,
+	NSData *profile,
+	NSData *certificate,
+	ZagRawSignerBlock signer,
+	NSArray<NSData *> *extraIntermediates,
+	NSString *identifier,
+	NSString **teamIdentifier,
+	NSString **error
+);
+
 int checkCert(
 	NSString *prov,
 	NSString *key,
